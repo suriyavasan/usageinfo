@@ -69,12 +69,26 @@ final class FloatingWidgetController: NSObject {
             hosting.autoresizingMask = [.width, .height]
             self.hostingView = hosting
 
+            var attachedGlass = false
+            #if compiler(>=6.2)
             if #available(macOS 26.0, *) {
                 let glass = NSGlassEffectView(frame: cardRect)
                 glass.cornerRadius = UsageTheme.Radius.window
                 glass.contentView = hosting
                 clearRoot.addSubview(glass)
-            } else {
+                attachedGlass = true
+            }
+            #else
+            if #available(macOS 26.0, *), let glassType = NSClassFromString("NSGlassEffectView") as? NSView.Type {
+                let glass = glassType.init(frame: cardRect)
+                glass.setValue(UsageTheme.Radius.window, forKey: "cornerRadius")
+                glass.setValue(hosting, forKey: "contentView")
+                clearRoot.addSubview(glass)
+                attachedGlass = true
+            }
+            #endif
+
+            if !attachedGlass {
                 let shadowWrapper = NSView(frame: cardRect)
                 shadowWrapper.wantsLayer = true
                 shadowWrapper.layer?.shadowColor = NSColor.black.cgColor
