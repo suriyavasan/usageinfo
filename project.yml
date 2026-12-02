@@ -1,0 +1,48 @@
+name: UsageInfo
+options:
+  bundleIdPrefix: com.usageinfo
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  UsageInfoCore:
+    path: .
+targets:
+  UsageInfoApp:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/UsageInfoApp
+    dependencies:
+      - package: UsageInfoCore
+        product: UsageInfoCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.usageinfo.app
+        INFOPLIST_KEY_LSUIElement: YES
+        SWIFT_VERSION: 6.0
+    entitlements:
+      path: Config/UsageInfoApp.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.usageinfo.shared
+
+  UsageInfoWidgetExtension:
+    type: app-extension
+    platform: macOS
+    sources:
+      - Sources/UsageInfoWidgetExtension
+    dependencies:
+      - package: UsageInfoCore
+        product: UsageInfoCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.usageinfo.app.widget
+        SWIFT_VERSION: 6.0
+        INFOPLIST_KEY_NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Config/UsageInfoWidget.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups:
+          - group.com.usageinfo.shared

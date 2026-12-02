@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift Version
+        run: swift --version
+      - name: Run Unit Tests
+        run: swift test
+      - name: Build Release App & CLI
+        run: ./scripts/build.sh

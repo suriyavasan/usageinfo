@@ -1,4 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#7c3aed"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">U</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1A1D26"/>
+      <stop offset="50%" stop-color="#101218"/>
+      <stop offset="100%" stop-color="#090B10"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#32ADE6" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="outerRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#22C55E"/>
+    </linearGradient>
+    <linearGradient id="midRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+    <linearGradient id="innerRing" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#06B6D4"/>
+    </linearGradient>
+  </defs>
+
+  <!-- macOS Squircle Base -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bg)"/>
+  <rect x="13" y="13" width="230" height="230" rx="53" fill="none" stroke="url(#rim)" stroke-width="2.5"/>
+
+  <!-- Ring Tracks -->
+  <circle cx="128" cy="128" r="82" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="18"/>
+  <circle cx="128" cy="128" r="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="16"/>
+  <circle cx="128" cy="128" r="32" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="14"/>
+
+  <!-- Active Concentric Quota Arcs -->
+  <circle cx="128" cy="128" r="82" fill="none" stroke="url(#outerRing)" stroke-width="18"
+          stroke-linecap="round" stroke-dasharray="395 520" transform="rotate(-90 128 128)"/>
+  <circle cx="128" cy="128" r="56" fill="none" stroke="url(#midRing)" stroke-width="16"
+          stroke-linecap="round" stroke-dasharray="235 360" transform="rotate(-90 128 128)"/>
+  <circle cx="128" cy="128" r="32" fill="none" stroke="url(#innerRing)" stroke-width="14"
+          stroke-linecap="round" stroke-dasharray="140 210" transform="rotate(-90 128 128)"/>
 </svg>
