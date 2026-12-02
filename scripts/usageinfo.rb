@@ -15,7 +15,9 @@ cask "usageinfo" do
 
   postflight_steps do
     run "/usr/bin/xattr",
-        args: ["-dr", "com.apple.quarantine", "#{appdir}/UsageInfo.app"],
+        args: ["-dr", "com.apple.quarantine", "{{appdir}}/UsageInfo.app"],
+        writable_paths: ["UsageInfo.app"],
+        writable_base: :appdir,
         must_succeed: false
   end
 
