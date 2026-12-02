@@ -7,16 +7,16 @@ cask "usageinfo" do
   desc "Native macOS menu bar monitor & local usage analytics for AI coding plans"
   homepage "https://github.com/suriyavasan/usageinfo"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
   depends_on arch: :arm64
 
   app "UsageInfo.app"
   binary "#{appdir}/UsageInfo.app/Contents/Resources/usageinfo"
 
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/UsageInfo.app"],
-                   sudo: false
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args: ["-dr", "com.apple.quarantine", "#{appdir}/UsageInfo.app"],
+        must_succeed: false
   end
 
   zap trash: [
