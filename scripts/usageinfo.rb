@@ -1,6 +1,6 @@
 cask "usageinfo" do
-  version "1.0.0"
-  sha256 "4b2aee2c6b446455c1d3257596218185f671c9a6466af695cd527880f11a32cb"
+  version "1.0.1"
+  sha256 "9651b1d296f9bb0bac876d017781e4bbd5c34a94948a26cd3dcff887905afdee"
 
   url "https://github.com/suriyavasan/usageinfo/releases/download/v#{version}/UsageInfo-#{version}-arm64.dmg"
   name "UsageInfo"

@@ -9,6 +9,7 @@ struct UsagePopoverView: View {
     let onOpenSettings: () -> Void
     let onOpenOnboarding: () -> Void
     let onToggleDesktopWidget: () -> Void
+    var onConnectClaudeLive: (() -> Void)? = nil
     let onQuit: () -> Void
 
     @State private var showHistorySparkline = false
@@ -229,9 +230,24 @@ struct UsagePopoverView: View {
                                         .font(.system(size: 13.5, weight: .semibold))
                                         .lineLimit(1)
                                 }
-                                Text("\(snapshot.source.badgeLabel) · \(QuotaFormatter.formatRelativeAge(snapshot.fetchedAt))")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(UsageTheme.inkMuted)
+                                HStack(spacing: 5) {
+                                    Text("\(snapshot.source.badgeLabel) · \(QuotaFormatter.formatRelativeAge(snapshot.fetchedAt))")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(UsageTheme.inkMuted)
+                                    if snapshot.id == .claude,
+                                       Date().timeIntervalSince(snapshot.fetchedAt) > 900,
+                                       let onConnectClaudeLive {
+                                        Button(action: onConnectClaudeLive) {
+                                            Text("Live Sync ↗")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(UsageTheme.blue)
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1.5)
+                                                .background(Capsule().fill(UsageTheme.blue.opacity(0.14)))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
                             }
                         }
                         .contentShape(Rectangle())
@@ -323,6 +339,19 @@ struct UsagePopoverView: View {
                             if snap.health == .stale {
                                 Text("· Cached")
                                     .foregroundStyle(UsageTheme.orange)
+                            }
+                            if snap.id == .claude,
+                               Date().timeIntervalSince(snap.fetchedAt) > 900,
+                               let onConnectClaudeLive {
+                                Button(action: onConnectClaudeLive) {
+                                    Text("Live Sync ↗")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(UsageTheme.blue)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(UsageTheme.blue.opacity(0.14)))
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                         .font(.system(size: 11.5))

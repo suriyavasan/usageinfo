@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var floatingWidgetController: FloatingWidgetController?
     private var onboardingController: OnboardingWindowController?
     private var analyticsController: AnalyticsWindowController?
+    private var webAuthWindow: NSWindow?
     private var cancellables: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -103,12 +104,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onToggleDesktopWidget: { [weak self] in
                 self?.coordinator.updateSettings { $0.floatingWidgetEnabled.toggle() }
             },
+            onConnectClaudeLive: { [weak self] in
+                self?.openClaudeWebAuthWindow()
+            },
             onQuit: { NSApplication.shared.terminate(nil) }
         )
         menuPanel.toggle(relativeTo: button, height: height, content: view)
         if menuPanel.isShown {
             Task {
-                await coordinator.refreshAll(force: false)
+                let isStale = coordinator.orderedSnapshots().contains {
+                    Date().timeIntervalSince($0.fetchedAt) > 25
+                }
+                await coordinator.refreshAll(force: isStale)
                 await coordinator.refreshAnalytics(syncDisk: true)
             }
         }
@@ -272,5 +279,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openSettingsWindow() {
         openDashboardWindow(mode: .settings)
+    }
+
+    private func openClaudeWebAuthWindow() {
+        menuPanel.close()
+        if let existing = webAuthWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 640),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "Connect Claude Live Session"
+        win.isReleasedWhenClosed = false
+        win.center()
+        let sheet = WebAuthSheet(
+            kind: .claude,
+            coordinator: coordinator,
+            onSuccess: { [weak self] in
+                self?.webAuthWindow?.close()
+                self?.webAuthWindow = nil
+            },
+            onCancel: { [weak self] in
+                self?.webAuthWindow?.close()
+                self?.webAuthWindow = nil
+            }
+        )
+        win.contentView = NSHostingView(rootView: sheet)
+        self.webAuthWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
     }
 }

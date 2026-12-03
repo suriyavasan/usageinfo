@@ -207,4 +207,136 @@ final class AnalyticsAndZeroSignInTests: XCTestCase {
         multiSettings.toggleOrSelectInStatusBar(.antigravityGemini)
         XCTAssertEqual(multiSettings.statusBarMultiSources, [.antigravityGemini])
     }
+
+    func testExpiredClaudeFiveHourWindowRollsOverToZeroAndUpdatesTimestampWhenIdle() throws {
+        let json = """
+        {
+          "fetchedAtMs": 1796150274010,
+          "utilization": {
+            "five_hour": { "utilization": 17, "resets_at": "2026-12-01T19:09:59+00:00" },
+            "seven_day": { "utilization": 17, "resets_at": "2026-12-05T07:59:59+00:00" }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let cached = try JSONDecoder().decode(ClaudeCachedUtilizationEntry.self, from: json)
+        // Simulate 16 hours AFTER five_hour.resets_at with zero prompts since the old fetch
+        let now = Date(timeIntervalSince1970: 1_796_215_000)
+        let snap = ClaudeProvider.buildSnapshot(
+            bridge: nil,
+            cachedUtil: cached,
+            remoteUsage: nil,
+            logSummary: nil,
+            settings: UsageInfoSettings(),
+            planBadgeOverride: "Max 5x",
+            source: .localCache,
+            now: now
+        )
+
+        XCTAssertEqual(snap.planBadge, "Max 5x")
+        XCTAssertEqual(snap.windows.count, 2)
+        // Expired 5-hour window must roll over to 0% used (100% left)
+        XCTAssertEqual(snap.windows[0].usedPercent, 0.0, accuracy: 0.01)
+        XCTAssertEqual(snap.windows[0].resetDescription, "Ready · 5h timer starts on next prompt")
+        // Active weekly window remains 17%
+        XCTAssertEqual(snap.windows[1].usedPercent, 17.0, accuracy: 0.01)
+        XCTAssertEqual(snap.health, .normal)
+        XCTAssertEqual(snap.fetchedAt.timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 0.5)
+    }
+
+    func testSelectNewestUtilizationMergesFreshSyncWithCachedBreakdown() throws {
+        let olderRichJSON = """
+        {
+          "fetchedAtMs": 1000,
+          "utilization": {
+            "five_hour": { "utilization": 10, "resets_at": "2026-12-05T00:00:00Z" },
+            "seven_day": { "utilization": 12, "resets_at": "2026-12-07T00:00:00Z" },
+            "limits": [
+              { "kind": "weekly_scoped", "percent": 5, "scope": { "model": { "display_name": "Fable" } } }
+            ],
+            "seven_day_breakdown": {
+              "rows": [
+                { "key": "claude_code", "display_name": "Claude Code", "percent": 85, "percent_of_limit": 10 }
+              ]
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        let olderRich = try JSONDecoder().decode(ClaudeCachedUtilizationEntry.self, from: olderRichJSON)
+
+        let newerLightweight = ClaudeCachedUtilizationEntry(
+            fetchedAtMs: 5000,
+            utilization: .init(
+                five_hour: .init(utilization: 42, resets_at: "2026-12-05T04:00:00Z"),
+                seven_day: .init(utilization: 26, resets_at: "2026-12-07T00:00:00Z")
+            )
+        )
+
+        let merged = ClaudeProvider.selectNewestUtilization(
+            candidates: [olderRich, newerLightweight],
+            enrichFrom: [newerLightweight, olderRich]
+        )
+        XCTAssertEqual(merged?.fetchedAtMs, 5000)
+        XCTAssertEqual(merged?.utilization?.five_hour?.utilization ?? -1, 42, accuracy: 0.01)
+        XCTAssertEqual(merged?.utilization?.seven_day?.utilization ?? -1, 26, accuracy: 0.01)
+        XCTAssertEqual(merged?.utilization?.limits?.first?.percent ?? -1, 5, accuracy: 0.01)
+        XCTAssertEqual(merged?.utilization?.seven_day_breakdown?.rows?.first?.percent ?? -1, 85, accuracy: 0.01)
+    }
+
+    func testLegacySettingsMigrateToRealtimeClaudeAndMultiStatusBar() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let legacyJSON = """
+        {
+          "allowOptionalClaudeKeychainRefresh": false,
+          "enabledProviders": ["claude", "antigravity"],
+          "statusBarIconMode": "singleIcon",
+          "statusBarSource": "antigravity_gemini",
+          "statusBarMultiSources": ["antigravity_gemini"],
+          "refreshIntervalSeconds": 120
+        }
+        """.data(using: .utf8)!
+        try legacyJSON.write(to: tmpDir.appendingPathComponent("settings.json"))
+
+        let store = SettingsStore(directoryURL: tmpDir)
+        let migrated = store.load()
+        XCTAssertTrue(migrated.hasMigratedRealtimeClaudeV2)
+        XCTAssertTrue(migrated.allowOptionalClaudeKeychainRefresh)
+        XCTAssertEqual(migrated.refreshIntervalSeconds, 60)
+        XCTAssertEqual(migrated.statusBarIconMode, .multipleIcons)
+        XCTAssertTrue(migrated.statusBarMultiSources.contains(.claude))
+        XCTAssertTrue(migrated.statusBarMultiSources.contains(.antigravityGemini))
+    }
+
+    func testLocalActivityWatcherFiresOnBridgeWrite() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("watcher-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let exp = expectation(description: "FSEvents detects claude-usage-sync.json write")
+        exp.assertForOverFulfill = false
+
+        let watcher = LocalActivityWatcher(
+            bridgeDirURL: tmpDir,
+            claudeDotJSONURL: tmpDir.appendingPathComponent("nonexistent.json"),
+            claudeProjectsURL: tmpDir.appendingPathComponent("projects"),
+            claudeDesktopSessionsURL: tmpDir.appendingPathComponent("desktop"),
+            codexSessionsURL: tmpDir.appendingPathComponent("codex")
+        ) { event in
+            if event == .claudeFastBridge {
+                exp.fulfill()
+            }
+        }
+        watcher.start()
+        defer { watcher.stop() }
+
+        // Allow FSEventStream a brief moment to register on its queue, then write atomically
+        Thread.sleep(forTimeInterval: 0.15)
+        let target = tmpDir.appendingPathComponent("claude-usage-sync.json")
+        try Data(#"{"fetchedAtMs":123}"#.utf8).write(to: target, options: .atomic)
+
+        wait(for: [exp], timeout: 3.0)
+    }
 }

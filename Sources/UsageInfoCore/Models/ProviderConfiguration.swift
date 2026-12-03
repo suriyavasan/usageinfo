@@ -242,6 +242,7 @@ public struct UsageInfoSettings: Codable, Sendable, Equatable {
     public var antigravityCloudProjectID: String?
     public var openRouterAPIKeyConfigured: Bool
     public var cursorTeamAdminKeyConfigured: Bool
+    public var hasMigratedRealtimeClaudeV2: Bool
 
     public init(
         hasCompletedOnboarding: Bool = false,
@@ -256,13 +257,13 @@ public struct UsageInfoSettings: Codable, Sendable, Equatable {
         activityWindowMode: ActivityWindowMode = .rolling24h,
         defaultDashboardRange: AnalyticsTimeRange = .days30,
         includeT3AntigravityLogs: Bool = true,
-        allowOptionalClaudeKeychainRefresh: Bool = false,
+        allowOptionalClaudeKeychainRefresh: Bool = true,
         enabledProviders: Set<ProviderID> = [.claude, .antigravity, .openai, .cursor],
         optedInSessionProviders: Set<ProviderID> = [],
         pinnedMenuBarProvider: ProviderID? = nil,
         menuBarDisplayMode: MenuBarDisplayMode = .singleSmartPill,
         compactMode: Bool = false,
-        refreshIntervalSeconds: TimeInterval = 120,
+        refreshIntervalSeconds: TimeInterval = 60,
         warningThresholdPercent: Double = 75,
         criticalThresholdPercent: Double = 90,
         notificationsEnabled: Bool = true,
@@ -275,7 +276,8 @@ public struct UsageInfoSettings: Codable, Sendable, Equatable {
         claudeSessionOrgID: String? = nil,
         antigravityCloudProjectID: String? = nil,
         openRouterAPIKeyConfigured: Bool = false,
-        cursorTeamAdminKeyConfigured: Bool = false
+        cursorTeamAdminKeyConfigured: Bool = false,
+        hasMigratedRealtimeClaudeV2: Bool = true
     ) {
         self.hasCompletedOnboarding = hasCompletedOnboarding
         self.primaryProvider = primaryProvider
@@ -309,6 +311,7 @@ public struct UsageInfoSettings: Codable, Sendable, Equatable {
         self.antigravityCloudProjectID = antigravityCloudProjectID
         self.openRouterAPIKeyConfigured = openRouterAPIKeyConfigured
         self.cursorTeamAdminKeyConfigured = cursorTeamAdminKeyConfigured
+        self.hasMigratedRealtimeClaudeV2 = hasMigratedRealtimeClaudeV2
     }
 
     public init(from decoder: Decoder) throws {
@@ -349,6 +352,7 @@ public struct UsageInfoSettings: Codable, Sendable, Equatable {
         self.antigravityCloudProjectID = try c.decodeIfPresent(String.self, forKey: .antigravityCloudProjectID)
         self.openRouterAPIKeyConfigured = try c.decodeIfPresent(Bool.self, forKey: .openRouterAPIKeyConfigured) ?? d.openRouterAPIKeyConfigured
         self.cursorTeamAdminKeyConfigured = try c.decodeIfPresent(Bool.self, forKey: .cursorTeamAdminKeyConfigured) ?? d.cursorTeamAdminKeyConfigured
+        self.hasMigratedRealtimeClaudeV2 = try c.decodeIfPresent(Bool.self, forKey: .hasMigratedRealtimeClaudeV2) ?? false
     }
 
     public func healthFor(usedPercent: Double) -> ProviderHealth {
@@ -400,10 +404,33 @@ public final class SettingsStore: @unchecked Sendable {
 
     public func load() -> UsageInfoSettings {
         lock.lock()
-        defer { lock.unlock() }
         guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode(UsageInfoSettings.self, from: data) else {
+              var decoded = try? JSONDecoder().decode(UsageInfoSettings.self, from: data) else {
+            lock.unlock()
             return UsageInfoSettings()
+        }
+        var didMigrate = false
+        if !decoded.hasMigratedRealtimeClaudeV2 {
+            decoded.hasMigratedRealtimeClaudeV2 = true
+            decoded.allowOptionalClaudeKeychainRefresh = true
+            decoded.refreshIntervalSeconds = min(decoded.refreshIntervalSeconds, 60)
+            if decoded.enabledProviders.contains(.claude) {
+                if !decoded.statusBarMultiSources.contains(.claude) {
+                    decoded.statusBarMultiSources.insert(.claude, at: 0)
+                }
+                if decoded.statusBarIconMode == .singleIcon && decoded.statusBarSource != .claude {
+                    let otherSource = decoded.statusBarSource
+                    if otherSource != .autoHighest && !decoded.statusBarMultiSources.contains(otherSource) {
+                        decoded.statusBarMultiSources.append(otherSource)
+                    }
+                    decoded.statusBarIconMode = .multipleIcons
+                }
+            }
+            didMigrate = true
+        }
+        lock.unlock()
+        if didMigrate {
+            save(decoded)
         }
         return decoded
     }
@@ -439,6 +466,14 @@ public enum UsageInfoPaths {
 
     public static var claudeStatusBridgeFile: URL {
         configDirectory.appendingPathComponent("claude-status.json")
+    }
+
+    public static var claudeUsageSyncFile: URL {
+        configDirectory.appendingPathComponent("claude-usage-sync.json")
+    }
+
+    public static var claudeDesktopSupportDirectory: URL {
+        homeDirectory.appendingPathComponent("Library/Application Support/Claude", isDirectory: true)
     }
 
     public static var snapshotCacheFile: URL {

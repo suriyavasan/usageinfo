@@ -32,6 +32,8 @@ struct SettingsView: View {
     @State private var openRouterKeyInput = ""
     @State private var cursorTeamKeyInput = ""
     @State private var customScriptInput = ""
+    @State private var showClaudeWebAuth = false
+    @State private var hasClaudeWebSession = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: UsageTheme.Spacing.dashboardGap) {
@@ -52,6 +54,20 @@ struct SettingsView: View {
             customScriptInput = coordinator.settings.customScriptPath ?? ""
             bridgeInstalled = ClaudeStatusBridgeInstaller.isInstalled()
             launchAtLogin = SMAppService.mainApp.status == .enabled
+            hasClaudeWebSession = (coordinator.secrets.loadSecret(for: "claude_session_cookie")?.isEmpty == false)
+        }
+        .sheet(isPresented: $showClaudeWebAuth) {
+            WebAuthSheet(
+                kind: .claude,
+                coordinator: coordinator,
+                onSuccess: {
+                    hasClaudeWebSession = true
+                    showClaudeWebAuth = false
+                },
+                onCancel: {
+                    showClaudeWebAuth = false
+                }
+            )
         }
     }
 
@@ -374,10 +390,13 @@ struct SettingsView: View {
             }
 
             settingsCard(
-                title: "Claude Code Zero-Sign-In Options",
-                footer: "By default, UsageInfo reads ~/.claude.json passively with zero Keychain prompts."
+                title: "Claude Code Real-Time Sync",
+                footer: "Combines FSEvents file watching, async Claude Desktop/IDE Stop hooks, Keychain OAuth refresh, and optional claude.ai WebKit background sync."
             ) {
-                settingsRow(title: "Allow optional Keychain OAuth refresh when ~/.claude.json is >5m old") {
+                settingsRow(
+                    title: "Automatic Keychain OAuth refresh",
+                    subtitle: "Queries /api/oauth/usage using Apple's security CLI with zero Keychain popups"
+                ) {
                     Toggle("", isOn: binding(\.allowOptionalClaudeKeychainRefresh))
                         .labelsHidden()
                         .toggleStyle(.switch)
@@ -386,17 +405,38 @@ struct SettingsView: View {
                 cardDivider
 
                 settingsRow(
-                    title: "CLI statusLine Booster",
-                    subtitle: bridgeStatusMessage
+                    title: "Real-Time Turn Hook & statusLine Booster",
+                    subtitle: bridgeStatusMessage ?? (bridgeInstalled ? "Active for Claude Desktop, VS Code, Cursor & CLI" : "Pushes instant quota updates after every prompt")
                 ) {
                     Button(bridgeInstalled ? "Reinstall Booster" : "Install Booster") {
                         do {
                             try ClaudeStatusBridgeInstaller.install()
                             bridgeInstalled = true
-                            bridgeStatusMessage = "Booster active in ~/.claude/settings.json"
+                            bridgeStatusMessage = "Active in ~/.claude/settings.json (Stop hook + statusLine)"
                         } catch {
                             bridgeStatusMessage = "Failed: \(error.localizedDescription)"
                         }
+                    }
+                }
+
+                cardDivider
+
+                settingsRow(
+                    title: "claude.ai Live Background Session",
+                    subtitle: hasClaudeWebSession ? "Connected — refreshes 24/7 even when Claude Code is closed" : "Optional WebKit sign-in immune to CLI OAuth rate limits"
+                ) {
+                    HStack(spacing: 8) {
+                        if hasClaudeWebSession {
+                            Button("Disconnect") {
+                                coordinator.secrets.deleteSecret(for: "claude_session_cookie")
+                                hasClaudeWebSession = false
+                                Task { await coordinator.refreshProvider(.claude, force: true) }
+                            }
+                        }
+                        Button(hasClaudeWebSession ? "Reconnect…" : "Connect claude.ai…") {
+                            showClaudeWebAuth = true
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
                 }
             }

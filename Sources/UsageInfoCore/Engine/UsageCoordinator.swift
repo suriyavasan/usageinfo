@@ -35,6 +35,10 @@ public final class UsageCoordinator: ObservableObject {
     private let notifier: NotificationDelivering
 
     private var timerTask: Task<Void, Never>?
+    private var activityWatcher: LocalActivityWatcher?
+    private var inFlightProviders: Set<ProviderID> = []
+    private var pendingForceProviders: Set<ProviderID> = []
+    private var pendingForcedRefreshAll: Bool = false
 
     public init(
         registry: ProviderRegistry = .makeDefault(),
@@ -73,6 +77,8 @@ public final class UsageCoordinator: ObservableObject {
     }
 
     public func start() {
+        ClaudeStatusBridgeInstaller.upgradeIfAlreadyInstalled()
+        startActivityWatcher()
         Task {
             await notifier.requestAuthorizationIfNeeded()
             await refreshAll(force: true)
@@ -84,6 +90,8 @@ public final class UsageCoordinator: ObservableObject {
     public func stop() {
         timerTask?.cancel()
         timerTask = nil
+        activityWatcher?.stop()
+        activityWatcher = nil
     }
 
     public func setSystemAsleep(_ asleep: Bool) {
@@ -92,8 +100,32 @@ public final class UsageCoordinator: ObservableObject {
             if !asleep {
                 await refreshAll(force: true)
                 await refreshAnalytics(syncDisk: true)
+                // Second pass 2.5s after wake once Wi-Fi / DNS finishes reconnecting
+                try? await Task.sleep(for: .milliseconds(2500))
+                await refreshAll(force: true)
             }
         }
+    }
+
+    private func startActivityWatcher() {
+        activityWatcher?.stop()
+        let watcher = LocalActivityWatcher { [weak self] event in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch event {
+                case .claudeFastBridge:
+                    await self.refreshProvider(.claude, force: true)
+                case .claudeTranscript:
+                    await self.refreshProvider(.claude, force: true)
+                    await self.refreshAnalytics(syncDisk: true)
+                case .codexTranscript:
+                    await self.refreshProvider(.openai, force: true)
+                    await self.refreshAnalytics(syncDisk: true)
+                }
+            }
+        }
+        watcher.start()
+        self.activityWatcher = watcher
     }
 
     public func selectProvider(_ id: ProviderID?) {
@@ -332,10 +364,71 @@ public final class UsageCoordinator: ObservableObject {
         }
     }
 
+    public func refreshProvider(_ id: ProviderID, force: Bool = true) async {
+        guard settings.enabledProviders.contains(id),
+              let provider = registry.provider(for: id) else {
+            return
+        }
+        if inFlightProviders.contains(id) {
+            if force {
+                pendingForceProviders.insert(id)
+            }
+            return
+        }
+        inFlightProviders.insert(id)
+
+        let now = Date()
+        let currentSettings = settings
+        let interval = max(currentSettings.refreshIntervalSeconds, provider.minimumRefreshInterval)
+        let shouldRun = await poller.shouldPoll(id, now: now, interval: interval, force: force)
+        guard shouldRun else {
+            inFlightProviders.remove(id)
+            return
+        }
+
+        let ctx = ProviderContext(settings: currentSettings, secrets: secrets, now: now)
+        let snap: QuotaSnapshot
+        do {
+            let fetched = try await provider.fetchSnapshot(context: ctx)
+            snap = await poller.recordSuccess(fetched, now: now)
+        } catch {
+            snap = await poller.recordFailure(id, error: error, now: now)
+        }
+
+        historyStore.record(snapshot: snap)
+        let samples = historyStore.recentSamples(for: id, within: 5400, now: now)
+        let forecast = burnEngine.forecast(for: snap, samples: samples, now: now)
+        let enriched = snap.withForecast(forecast)
+
+        var updated = snapshots
+        updated[id] = enriched
+        snapshots = updated
+        lastUpdatedAt = now
+        snapshotCacheStore.saveAll(updated)
+        widgetStore.write(
+            snapshots: Self.filterVisibleSnapshots(orderedEnabledProviders().compactMap { updated[$0] }),
+            percentDisplayMode: settings.percentDisplayMode
+        )
+
+        let events = alertEvaluator.evaluate(snapshot: enriched, settings: currentSettings)
+        for ev in events {
+            await notifier.deliver(ev)
+        }
+
+        inFlightProviders.remove(id)
+        if pendingForceProviders.remove(id) != nil {
+            await refreshProvider(id, force: true)
+        }
+    }
+
     public func refreshAll(force: Bool = false) async {
-        guard !isRefreshing else { return }
+        if isRefreshing {
+            if force {
+                pendingForcedRefreshAll = true
+            }
+            return
+        }
         isRefreshing = true
-        defer { isRefreshing = false }
 
         let now = Date()
         let activeIDs = orderedEnabledProviders()
@@ -387,14 +480,20 @@ public final class UsageCoordinator: ObservableObject {
         lastUpdatedAt = now
         snapshotCacheStore.saveAll(updatedSnapshots)
         widgetStore.write(snapshots: Self.filterVisibleSnapshots(orderedEnabledProviders().compactMap { updatedSnapshots[$0] }), percentDisplayMode: settings.percentDisplayMode)
+
+        isRefreshing = false
+        if pendingForcedRefreshAll {
+            pendingForcedRefreshAll = false
+            await refreshAll(force: true)
+        }
     }
 
     private func startTimerLoop() {
         timerTask?.cancel()
-        let interval = max(30, settings.refreshIntervalSeconds)
+        let interval = max(25, settings.refreshIntervalSeconds)
         timerTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(min(45, interval)))
+                try? await Task.sleep(for: .seconds(min(30, interval)))
                 if Task.isCancelled { break }
                 await self?.refreshAll(force: false)
                 await self?.refreshAnalytics(syncDisk: true)
